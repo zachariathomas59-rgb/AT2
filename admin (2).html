@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Arame Top — Gérer mes articles</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,500;0,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin-style.css">
+  <style>.modal-overlay[hidden]{display:none!important}.field small{color:var(--ink-soft);font-size:.78rem}</style>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <div id="loginView" class="auth-screen">
+    <div class="auth-card">
+      <p class="eyebrow">Espace vendeur</p><h1>Arame Top</h1>
+      <p class="auth-sub">Connecte-toi pour gérer tes articles.</p>
+      <form id="loginForm" novalidate>
+        <label class="field"><span>Email</span><input id="loginEmail" type="email" placeholder="toi@exemple.com" required autocomplete="username"></label>
+        <label class="field"><span>Mot de passe</span><input id="loginPassword" type="password" required autocomplete="current-password"></label>
+        <p id="loginError" class="error-msg" hidden></p>
+        <button id="loginBtn" class="btn btn-primary btn-block"><span class="btn-label">Se connecter</span></button>
+      </form>
+    </div>
+  </div>
+
+  <div id="homeView" class="app" style="display:none">
+    <header class="topbar"><div class="brand"><div><p class="brand-name">Arame Top</p><p class="brand-sub">Mes articles</p></div></div>
+      <div class="topbar-right"><span id="userEmail" class="user-email"></span><button id="logoutBtn" class="btn btn-ghost">Déconnexion</button></div>
+    </header>
+    <main class="content">
+      <section class="stats"><div class="stat-card"><p id="statTotal" class="stat-num">0</p><p class="stat-label">Articles au total</p></div><div class="stat-card"><p id="statActifs" class="stat-num">0</p><p class="stat-label">En ligne</p></div><div class="stat-card"><p id="statInactifs" class="stat-num">0</p><p class="stat-label">Masqués</p></div></section>
+      <section class="toolbar"><div id="filterTabs" class="filter-tabs" role="tablist"><button class="filter-tab is-active" data-filter="tous">Tous</button><button class="filter-tab" data-filter="actif">En ligne</button><button class="filter-tab" data-filter="inactif">Masqués</button></div><div class="toolbar-actions"><input id="searchInput" class="search-input" type="search" placeholder="Rechercher un article…"><button id="addBtn" class="btn btn-primary">+ Ajouter un article</button></div></section>
+      <section id="itemsList" class="items-grid" aria-live="polite"></section><p id="emptyState" class="empty-state" hidden>Aucun article ne correspond à ta recherche.</p>
+    </main>
+  </div>
+
+  <div id="itemModal" class="modal-overlay" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head"><h2 id="modalTitle">Ajouter un article</h2><button id="modalClose" class="modal-close" type="button" aria-label="Fermer">×</button></div>
+      <form id="itemForm">
+        <input id="itemId" type="hidden"><input id="itemImageUrl" type="hidden">
+        <label class="field"><span>Nom de l'article</span><input id="itemNom" type="text" placeholder="Ex. Robe wax bleue" required></label>
+        <div class="field-row"><label class="field"><span>Prix (CFA)</span><input id="itemPrix" type="number" min="0" step="100" placeholder="15000" required>
+        </label>
+        <label class="field">
+  <span>Catégorie</span>
+  <select id="itemCategorie" required>
+    <option value="">Choisir une catégorie</option>
+    <option value="chaussures">Chaussures</option>
+    <option value="habits">Habits</option>
+    <option value="accessoires">Accessoires</option>
+  </select>
+</label></div>
+        <label class="field"><span>Description</span><textarea id="itemDescription" rows="3" placeholder="Détails, matière, taille…"></textarea></label>
+        <label class="field"><span>Photo de l'article</span><input id="itemImageFile" type="file" accept="image/jpeg,image/png,image/webp"><small>JPG, PNG ou WebP — 5 Mo maximum. Laisse vide pour conserver la photo actuelle.</small></label>
+        <label class="checkbox-field"><input id="itemActif" type="checkbox" checked><span>Visible en ligne</span></label>
+        <p id="formError" class="error-msg" hidden></p>
+        <div class="modal-actions"><button id="cancelBtn" type="button" class="btn btn-ghost">Annuler</button><button id="saveBtn" class="btn btn-primary"><span class="btn-label">Enregistrer</span></button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="deleteModal" class="modal-overlay" hidden><div class="modal modal-sm" role="dialog" aria-modal="true"><h2>Supprimer cet article ?</h2><p class="modal-text">Cette action est définitive. L'article sera retiré pour toujours.</p><div class="modal-actions"><button id="deleteCancelBtn" type="button" class="btn btn-ghost">Annuler</button><button id="deleteConfirmBtn" type="button" class="btn btn-danger"><span class="btn-label">Supprimer</span></button></div></div></div>
+  <div id="toast" class="toast" hidden></div>
+
+<script>
+const SUPABASE_URL='https://tpfxdtsqtpejypcjiplp.supabase.co';
+const SUPABASE_KEY='sb_publishable_LHHvEvf_LHJ2gyjd4eUHvA_uYd2Tj8Y';
+const ALLOWED_EMAIL='zachariathomas59@gmail.com';
+const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let articles=[],currentFilter='tous',searchTerm='',pendingDeleteId=null;
+const $=id=>document.getElementById(id);
+const loginView=$('loginView'),homeView=$('homeView'),loginForm=$('loginForm'),loginBtn=$('loginBtn'),loginError=$('loginError'),logoutBtn=$('logoutBtn'),userEmailEl=$('userEmail'),itemsList=$('itemsList'),emptyState=$('emptyState'),statTotal=$('statTotal'),statActifs=$('statActifs'),statInactifs=$('statInactifs'),searchInput=$('searchInput'),filterTabs=$('filterTabs'),addBtn=$('addBtn'),itemModal=$('itemModal'),modalTitle=$('modalTitle'),itemForm=$('itemForm'),modalClose=$('modalClose'),cancelBtn=$('cancelBtn'),saveBtn=$('saveBtn'),formError=$('formError'),itemIdInput=$('itemId'),itemNomInput=$('itemNom'),itemPrixInput=$('itemPrix'),itemCategorieInput=$('itemCategorie'),itemDescriptionInput=$('itemDescription'),itemImageUrlInput=$('itemImageUrl'),itemImageFileInput=$('itemImageFile'),itemActifInput=$('itemActif'),deleteModal=$('deleteModal'),deleteCancelBtn=$('deleteCancelBtn'),deleteConfirmBtn=$('deleteConfirmBtn'),toast=$('toast');
+function setBusy(button,busy,label){button.disabled=busy;const span=button.querySelector('.btn-label');if(!span)return;if(busy){button.dataset.label=span.textContent;span.textContent=label}else span.textContent=button.dataset.label||span.textContent}
+function showToast(message,error=false){toast.textContent=message;toast.classList.toggle('toast-error',error);toast.hidden=false;toast.classList.add('toast-show');clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>{toast.classList.remove('toast-show');setTimeout(()=>toast.hidden=true,200)},3000)}
+function esc(value){const d=document.createElement('div');d.textContent=value??'';return d.innerHTML}function attr(value){return String(value??'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}function price(v){return new Intl.NumberFormat('fr-FR').format(v||0)}
+function allowed(user){return user?.email?.toLowerCase()===ALLOWED_EMAIL}
+async function init(){const {data:{session}}=await sb.auth.getSession();if(session&&allowed(session.user))enterDashboard(session.user);else if(session){await sb.auth.signOut();loginError.textContent='Ce compte n’est pas autorisé.';loginError.hidden=false}}
+function enterDashboard(user){loginView.style.display='none';homeView.style.display='block';userEmailEl.textContent=user.email||'';loadArticles()}
+loginForm.addEventListener('submit',async e=>{e.preventDefault();loginError.hidden=true;setBusy(loginBtn,true,'Connexion…');const {data,error}=await sb.auth.signInWithPassword({email:$('loginEmail').value.trim(),password:$('loginPassword').value});setBusy(loginBtn,false);if(error){loginError.textContent='Email ou mot de passe incorrect.';loginError.hidden=false;return}if(!allowed(data.user)){await sb.auth.signOut();loginError.textContent='Ce compte n’est pas autorisé.';loginError.hidden=false;return}enterDashboard(data.user)});
+logoutBtn.addEventListener('click',async()=>{await sb.auth.signOut();homeView.style.display='none';loginView.style.display='flex';loginForm.reset()});
+async function loadArticles(){itemsList.innerHTML='<p class="loading-text">Chargement…</p>';const {data,error}=await sb.from('produits').select('*').order('created_at',{ascending:false});if(error){itemsList.innerHTML='';showToast(`Impossible de charger : ${error.message}`,true);return}articles=data||[];statTotal.textContent=articles.length;statActifs.textContent=articles.filter(a=>a.actif).length;statInactifs.textContent=articles.filter(a=>!a.actif).length;renderList()}
+function renderList(){let rows=articles.filter(a=>(currentFilter==='tous'||(currentFilter==='actif'?a.actif:!a.actif))&&(!searchTerm||(a.nom||'').toLowerCase().includes(searchTerm)));emptyState.hidden=rows.length>0;itemsList.innerHTML=rows.map(card).join('')}
+function card(p){const img=p.image_url?`<img class="card-img" src="${attr(p.image_url)}" alt="${attr(p.nom)}" loading="lazy">`:'<div class="card-img card-img-placeholder">Pas de photo</div>';return `<article class="item-card ${p.actif?'':'item-card-inactive'}"><div class="card-hole"></div><span class="status-badge ${p.actif?'status-on':'status-off'}">${p.actif?'En ligne':'Masqué'}</span>${img}<div class="card-body">${p.categorie?`<p class="card-cat">${esc(p.categorie)}</p>`:''}<h3 class="card-title">${esc(p.nom||'Sans nom')}</h3>${p.description?`<p class="card-desc">${esc(p.description)}</p>`:''}<div class="card-tag-line"></div><p class="card-price">${price(p.prix)} <span>CFA</span></p></div><div class="card-actions"><button class="icon-btn" data-action="edit" data-id="${p.id}">Modifier</button><button class="icon-btn" data-action="toggle" data-id="${p.id}">${p.actif?'Masquer':'Publier'}</button><button class="icon-btn icon-btn-danger" data-action="delete" data-id="${p.id}">Supprimer</button></div></article>`}
+filterTabs.addEventListener('click',e=>{const b=e.target.closest('[data-filter]');if(!b)return;filterTabs.querySelectorAll('button').forEach(x=>x.classList.toggle('is-active',x===b));currentFilter=b.dataset.filter;renderList()});searchInput.addEventListener('input',e=>{searchTerm=e.target.value.trim().toLowerCase();renderList()});
+function openModal(mode,article=null){deleteModal.hidden=true;itemForm.reset();formError.hidden=true;itemActifInput.checked=true;if(article){modalTitle.textContent="Modifier l'article";itemIdInput.value=article.id;itemNomInput.value=article.nom||'';itemPrixInput.value=article.prix||'';itemCategorieInput.value=article.categorie||'';itemDescriptionInput.value=article.description||'';itemImageUrlInput.value=article.image_url||'';itemActifInput.checked=!!article.actif}else{modalTitle.textContent='Ajouter un article';itemIdInput.value='';itemImageUrlInput.value=''}itemModal.hidden=false;itemNomInput.focus()}
+function closeModal(){itemModal.hidden=true}addBtn.addEventListener('click',()=>openModal('add'));modalClose.addEventListener('click',closeModal);cancelBtn.addEventListener('click',closeModal);itemModal.addEventListener('click',e=>{if(e.target===itemModal)closeModal()});
+async function uploadImage(file){if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Choisis une image JPG, PNG ou WebP.');if(file.size>5*1024*1024)throw new Error('La photo ne doit pas dépasser 5 Mo.');const ext=(file.name.split('.').pop()||'jpg').toLowerCase(),path=`${crypto.randomUUID()}.${ext}`,{error}=await sb.storage.from('produits').upload(path,file,{contentType:file.type,cacheControl:'3600'});if(error)throw error;return sb.storage.from('produits').getPublicUrl(path).data.publicUrl}
+itemForm.addEventListener('submit',async e=>{e.preventDefault();formError.hidden=true;const payload={nom:itemNomInput.value.trim(),prix:Number(itemPrixInput.value)||0,categorie:itemCategorieInput.value.trim()||null,description:itemDescriptionInput.value.trim()||null,image_url:itemImageUrlInput.value||null,actif:itemActifInput.checked};if(!payload.nom){formError.textContent="Le nom de l'article est obligatoire.";formError.hidden=false;return}setBusy(saveBtn,true,'Enregistrement…');try{if(itemImageFileInput.files[0])payload.image_url=await uploadImage(itemImageFileInput.files[0]);const {error}=itemIdInput.value?await sb.from('produits').update(payload).eq('id',itemIdInput.value):await sb.from('produits').insert(payload);if(error)throw error;closeModal();showToast(itemIdInput.value?'Article mis à jour.':'Article ajouté.');await loadArticles()}catch(error){console.error(error);formError.textContent=`Erreur Supabase : ${error.message}${error.details?` — ${error.details}`:''}`;formError.hidden=false}finally{setBusy(saveBtn,false,'')}});
+itemsList.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(!b)return;const article=articles.find(a=>String(a.id)===b.dataset.id);if(!article)return;if(b.dataset.action==='edit')openModal('edit',article);if(b.dataset.action==='toggle')toggle(article);if(b.dataset.action==='delete'){pendingDeleteId=article.id;itemModal.hidden=true;deleteModal.hidden=false}});
+async function toggle(article){const {error}=await sb.from('produits').update({actif:!article.actif}).eq('id',article.id);if(error){showToast(error.message,true);return}showToast(article.actif?'Article masqué.':'Article publié.');loadArticles()}
+function closeDelete(){pendingDeleteId=null;deleteModal.hidden=true}deleteCancelBtn.addEventListener('click',closeDelete);deleteModal.addEventListener('click',e=>{if(e.target===deleteModal)closeDelete()});deleteConfirmBtn.addEventListener('click',async()=>{if(!pendingDeleteId)return;setBusy(deleteConfirmBtn,true,'Suppression…');const {error}=await sb.from('produits').delete().eq('id',pendingDeleteId);setBusy(deleteConfirmBtn,false,'');if(error){showToast(`Impossible de supprimer : ${error.message}`,true);return}closeDelete();showToast('Article supprimé.');loadArticles()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeDelete()}});init();
+</script>
+</body>
+</html>
